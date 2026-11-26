@@ -441,6 +441,15 @@ private fun upcomingFedMeetings(): List<FedMeetingRow> {
 
 private fun currentDateTimeText(): String {
     val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+    return t(
+        "آخر تحديث: ${now.year}/${now.monthNumber}/${now.dayOfMonth} الساعة ${currentTimeText()}",
+        "Last updated: ${now.year}/${now.monthNumber}/${now.dayOfMonth} at ${currentTimeText()}"
+    )
+}
+
+// الوقت الحالي بنظام 12 ساعة، مثل "10:05 م"
+internal fun currentTimeText(): String {
+    val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
     val hour24 = now.hour
     val period = if (hour24 < 12) t("ص", "AM") else t("م", "PM")
     val hour12 = when {
@@ -449,11 +458,14 @@ private fun currentDateTimeText(): String {
         else -> hour24
     }
     val minute = now.minute.toString().padStart(2, '0')
-    return t(
-        "آخر تحديث: ${now.year}/${now.monthNumber}/${now.dayOfMonth} الساعة $hour12:$minute $period",
-        "Last updated: ${now.year}/${now.monthNumber}/${now.dayOfMonth} at $hour12:$minute $period"
-    )
+    return "$hour12:$minute $period"
 }
+
+// سطر تاريخ التصدير بتقارير PDF، بالتاريخ والوقت
+private fun pdfExportDateText(): String = t(
+    "تاريخ التصدير: ${todayDateText()} — الساعة ${currentTimeText()}",
+    "Export date: ${todayDateText()} at ${currentTimeText()}"
+)
 
 // نقطة الدخول المشتركة بين أندرويد و iOS — كل منصة تستدعيها من نقطة دخولها الخاصة
 // (MainActivity على أندرويد، MainViewController على iOS)
@@ -1560,7 +1572,7 @@ private fun DealEvaluatorScreen(
                     onClick = {
                         PdfExport.exportReport(
                             title = t("عرض سعر — Gold Vision", "Price Quote — Gold Vision"),
-                            generatedAt = t("تاريخ التصدير: ${todayDateText()}", "Export date: ${todayDateText()}"),
+                            generatedAt = pdfExportDateText(),
                             summary = listOfNotNull(
                                 shopNote.takeIf { it.isNotBlank() }
                                     ?.let { PdfReportRow(t("اسم المحل", "Shop name"), it) },
@@ -3239,17 +3251,25 @@ private fun realBarsFor(period: String): List<HistoryBar>? {
     return relevant.ifEmpty { null }
 }
 
-// نقاط رسم حقيقية (تسمية تاريخ قصيرة، سعر الجرام بالريال) لعيار وفترة
-// معيّنة — تُستخدم مباشرة في KaratChartCanvas بدل السلسلة التوضيحية
-// عندما تتوفر بيانات حقيقية لنفس الفترة
-private fun realChartPointsFor(karat: String, period: String): List<Pair<String, Double>>? {
+// نقاط رسم حقيقية (تاريخ الشمعة، سعر الجرام بالريال) لعيار وفترة معيّنة —
+// تُستخدم مباشرة في KaratChartCanvas بدل السلسلة التوضيحية عندما تتوفر
+// بيانات حقيقية لنفس الفترة
+private fun realChartPointsFor(karat: String, period: String): List<Pair<LocalDate, Double>>? {
     val bars = realBarsFor(period) ?: return null
-    return bars.map { bar ->
-        val label = "${bar.date.dayOfMonth.toString().padStart(2, '0')}/" +
-                bar.date.monthNumber.toString().padStart(2, '0')
-        label to usdPerOunceToSarPerGram(bar.close, karat)
-    }
+    return bars.map { bar -> bar.date to usdPerOunceToSarPerGram(bar.close, karat) }
 }
+
+private fun twoDigits(n: Int) = n.toString().padStart(2, '0')
+
+// تسمية محور الوقت: يوم/شهر للفترات القصيرة، وشهر/سنة لما فوق 3 شهور —
+// كان يوم/شهر لكل الفترات، فيتكرر نفس "24/11" لسنوات مختلفة بفترة 5 سنين
+private fun chartAxisDateLabel(date: LocalDate, period: String): String =
+    if (periodDaysFor(period) <= 90) "${twoDigits(date.dayOfMonth)}/${twoDigits(date.monthNumber)}"
+    else "${twoDigits(date.monthNumber)}/${date.year}"
+
+// تاريخ كامل لبطاقة السعر عند لمس نقطة بالرسم
+private fun chartFullDateLabel(date: LocalDate): String =
+    "${twoDigits(date.dayOfMonth)}/${twoDigits(date.monthNumber)}/${date.year}"
 
 private data class KaratPeriodStats(
     val openPrice: Double,
@@ -3396,7 +3416,8 @@ private data class ChartTooltip(
     val price: Double
 )
 
-private val ChartTooltipWidth = 96.dp
+// 110 بدل 96: التاريخ صار كاملاً بالسنة (24/11/2021)
+private val ChartTooltipWidth = 110.dp
 
 @Composable
 private fun ChartTooltipCard(info: ChartTooltip) {
@@ -3691,9 +3712,9 @@ private fun KaratChartCanvas(
     basePrice: Double,
     seed: Int,
     period: String,
-    // نقاط حقيقية (تسمية تاريخ، سعر الجرام بالريال) — عند توفرها تُرسم
-    // بدل السلسلة التوضيحية، بنفس أسلوب الرسم وتجربة اللمس/السحب تماماً
-    realPoints: List<Pair<String, Double>>? = null,
+    // نقاط حقيقية (تاريخ، سعر الجرام بالريال) — عند توفرها تُرسم بدل
+    // السلسلة التوضيحية، بنفس أسلوب الرسم وتجربة اللمس/السحب تماماً
+    realPoints: List<Pair<LocalDate, Double>>? = null,
     // شموع OHLC حقيقية — عند توفرها (فترة ≤ 30 يوماً ومزوّد البيانات
     // متوفر)، تُرسم كرسم شموع يابانية تفاعلي (تكبير/تصغير وسحب) بدل الخط
     realBars: List<HistoryBar>? = null,
@@ -3741,7 +3762,7 @@ private fun KaratChartCanvas(
     }
     val touchLineColor = lineColor
     val xLabels = if (useReal) {
-        val allLabels = realPoints!!.map { it.first }
+        val allLabels = realPoints!!.map { chartAxisDateLabel(it.first, period) }
         val labelCount = 6.coerceAtMost(allLabels.size)
         if (labelCount <= 1) allLabels
         else (0 until labelCount).map { i -> allLabels[i * (allLabels.size - 1) / (labelCount - 1)] }
@@ -3756,7 +3777,7 @@ private fun KaratChartCanvas(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = 4.dp, bottom = 24.dp)
-                .pointerInput(points, xLabels) {
+                .pointerInput(points, xLabels, realPoints) {
                     val tooltipWidthPx = with(density) { ChartTooltipWidth.toPx() }
 
                     fun updateTooltip(touchX: Float) {
@@ -3799,7 +3820,9 @@ private fun KaratChartCanvas(
                             pointX = pointX,
                             pointY = pointY,
                             boxLeftX = boxLeftX,
-                            label = xLabels[labelIndex],
+                            // تاريخ النقطة الملموسة نفسها (لا أقرب تسمية من تسميات
+                            // المحور الست، اللي قد تبعد شهوراً بالفترات الطويلة)
+                            label = if (useReal) chartFullDateLabel(realPoints!![index].first) else xLabels[labelIndex],
                             price = price
                         )
                     }
@@ -4154,7 +4177,7 @@ private fun PortfolioScreen(
                 onClick = {
                     PdfExport.exportReport(
                         title = t("تقرير المحفظة — Gold Vision", "Portfolio Report — Gold Vision"),
-                        generatedAt = t("تاريخ التصدير: ${todayDateText()}", "Export date: ${todayDateText()}"),
+                        generatedAt = pdfExportDateText(),
                         summary = listOf(
                             PdfReportRow(t("قيمة المحفظة", "Portfolio Value"), "${fmt(totalValue, 2, grouped = true)} ${t("ريال", "SAR")}"),
                             PdfReportRow(t("عدد المنتجات", "Item Count"), t("$itemCount منتجات", "$itemCount items")),
@@ -4379,7 +4402,7 @@ private fun ZakatScreen(
                     onClick = {
                         PdfExport.exportReport(
                             title = t("تقرير الزكاة — Gold Vision", "Zakat Report — Gold Vision"),
-                            generatedAt = t("تاريخ التصدير: ${todayDateText()}", "Export date: ${todayDateText()}"),
+                            generatedAt = pdfExportDateText(),
                             summary = listOf(
                                 PdfReportRow(t("نصاب الزكاة", "Zakat Nisab"), "${fmt(nisabValue, 2, grouped = true)} ${t("ريال", "SAR")}"),
                                 PdfReportRow(t("إجمالي قيمة الذهب", "Total Gold Value"), "${fmt(totalGoldValue, 2, grouped = true)} ${t("ريال", "SAR")}"),

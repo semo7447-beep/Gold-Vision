@@ -12,9 +12,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import kotlinx.datetime.Clock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import java.util.concurrent.TimeUnit
 
 private const val WIDGET_UPDATE_WORK_NAME = "gold_vision_widget_update"
@@ -78,7 +75,8 @@ internal class GoldPriceWidgetProvider : AppWidgetProvider() {
 internal fun buildWidgetRemoteViews(context: Context): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.gold_price_widget)
 
-    views.setTextViewText(R.id.widget_date, widgetDateText())
+    // التاريخ ثم وقت آخر تحديث للويدجت (يُعاد بناؤه مع كل تحديث للأسعار)
+    views.setTextViewText(R.id.widget_date, "${widgetDateText()}  ${currentTimeText()}")
 
     val prices = GoldMarket.prices
     val price24 = prices.firstOrNull { it.karat == "24K" }
@@ -250,12 +248,8 @@ internal fun widgetDateText(): String {
     return "$dayName $day/$month/${today.year}"
 }
 
-internal fun widgetUpdatedAtText(): String {
-    val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-    val hour = now.hour.toString().padStart(2, '0')
-    val minute = now.minute.toString().padStart(2, '0')
-    return t("آخر تحديث: $hour:$minute", "Updated: $hour:$minute")
-}
+internal fun widgetUpdatedAtText(): String =
+    t("آخر تحديث: ${currentTimeText()}", "Updated: ${currentTimeText()}")
 
 // يُخزَّن مرة واحدة عند إقلاع التطبيق (GoldVisionApplication)، ويُستخدم
 // من أكثر من مصدر تنبيه فوري للويدجتات (تغيّر اللغة، وتغيّر حالة
