@@ -9,6 +9,15 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import kotlinx.datetime.Clock
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -19,13 +28,12 @@ import kotlinx.serialization.json.jsonPrimitive
 // جسر الأسعار العالمية الحية: يجلب سعر أونصة الذهب الفعلي بالدولار من
 // GoldAPI.io (مزوّد مخصص لبيانات المعادن، مصدره بورصة لندن LBMA)،
 // بمفتاح API شخصي (goldApiKey، يُقرأ من local.properties محلياً — غير
-// مرفوع على GitHub). الخطة المجانية محدودة بـ 100 طلب/شهر فقط، لذلك
+// مرفوع على GitHub). الخطة المجانية محدودة بـ 150 طلب/شهر، لذلك
 // refresh() تفرض حداً أدنى بين طلبات التحديث التلقائية (انظر
 // MIN_AUTO_REFRESH_INTERVAL_MILLIS أدناه) — الحد يُحفَظ محلياً فيبقى
 // فعّالاً حتى لو أُعيد تشغيل التطبيق، ويحمي الحصة من كل مصادر التحديث
 // التلقائي مجتمعة (الشاشة الرئيسية + الويدجتين + التنبيهات) بغض النظر
-// عن فترة كل مصدر بمفرده. الضغط اليدوي على زر التحديث يتجاوز هذا الحد
-// دائماً (نية صريحة من المستخدم).
+// عن فترة كل مصدر بمفرده.
 //
 // ملاحظة: السعر يوصل بالدولار فقط، فنحوّله بسعر الصرف الرسمي الثابت.
 // ونسبة/قيمة التغيّر المعروضة هي "منذ آخر تحديث" (محسوبة محلياً بمقارنة
@@ -33,9 +41,36 @@ import kotlinx.serialization.json.jsonPrimitive
 // الأونصة = 31.1034768 جرام
 private const val TROY_OUNCE_GRAMS = 31.1034768
 
-private const val MIN_AUTO_REFRESH_INTERVAL_MILLIS = 8L * 60 * 60 * 1000 // 8 ساعات
+// كل 5 ساعات بساعات التداول (~119 ساعة/أسبوع) ≈ 110 طلب/شهر، فيبقى ~40
+// من حصة الـ150 للتحديث اليدوي. 4 ساعات (~135/شهر) لا تترك إلا ~15، فتنفد
+// الحصة قبل آخر الشهر ويظهر "غير محدث"
+private const val MIN_AUTO_REFRESH_INTERVAL_MILLIS = 5L * 60 * 60 * 1000 // 5 ساعات
+
+// تحديث يدوي مكرر خلال 15 دقيقة من تحديث ناجح لا يصرف طلباً جديداً
+// (سحب الشاشة يتكرر كثيراً بلا قصد، والسعر شبه ثابت بربع ساعة)
+private const val MIN_MANUAL_REFRESH_INTERVAL_MILLIS = 15L * 60 * 1000
+
 private const val lastFetchStorageFile = "gold_market_last_fetch.txt"
+private const val lastSuccessStorageFile = "gold_market_last_success.txt"
 private const val lastPricesStorageFile = "gold_market_last_prices.json"
+
+// سوق الذهب العالمي يقفل من الجمعة 17:00 حتى الأحد 18:00 بتوقيت نيويورك
+// (فجر السبت حتى فجر الاثنين بتوقيت السعودية)، والسعر خلالها ثابت. يرجّع
+// لحظة الإقفال الحالية إن كان السوق مقفلاً الآن، وإلا null. توقيت نيويورك
+// الفعلي يضبط فرق التوقيت الصيفي/الشتوي تلقائياً
+private val marketTimeZone = TimeZone.of("America/New_York")
+
+private fun currentMarketCloseStart(now: Instant): Instant? {
+    val et = now.toLocalDateTime(marketTimeZone)
+    val daysSinceFridayClose = when (et.dayOfWeek) {
+        DayOfWeek.FRIDAY -> if (et.hour >= 17) 0 else return null
+        DayOfWeek.SATURDAY -> 1
+        DayOfWeek.SUNDAY -> if (et.hour < 18) 2 else return null
+        else -> return null
+    }
+    val fridayDate = et.date.minus(daysSinceFridayClose, DateTimeUnit.DAY)
+    return LocalDateTime(fridayDate, LocalTime(17, 0)).toInstant(marketTimeZone)
+}
 
 // يُقرأ مرة واحدة عند إقلاع التطبيق: آخر أسعار حُفظت فعلياً بعد نجاح
 // حقيقي، بدل القيم الافتراضية الثابتة — بدونه، أي إعادة تشغيل للتطبيق
@@ -112,12 +147,19 @@ internal object GoldMarket {
     // الويدجت، التنبيهات) تمر بلا force فتُفرض عليها الحماية من استهلاك
     // الحصة الشهرية
     suspend fun refresh(force: Boolean = false) {
-        val now = Clock.System.now().toEpochMilliseconds()
-        if (!force) {
-            val lastAttempt = AppStorage.readText(lastFetchStorageFile)?.toLongOrNull()
-            if (lastAttempt != null && now - lastAttempt < MIN_AUTO_REFRESH_INTERVAL_MILLIS) {
-                return
-            }
+        val nowInstant = Clock.System.now()
+        val now = nowInstant.toEpochMilliseconds()
+        val lastAttempt = AppStorage.readText(lastFetchStorageFile)?.toLongOrNull()
+        // وقت آخر جلب ناجح فعلاً (محفوظ، فيبقى صحيحاً بعد إعادة تشغيل
+        // التطبيق) — بعد محاولة فاشلة يُسمح بإعادة المحاولة بدل تثبيت "غير محدث"
+        val lastSuccess = AppStorage.readText(lastSuccessStorageFile)?.toLongOrNull()
+        if (force) {
+            if (lastSuccess != null && now - lastSuccess < MIN_MANUAL_REFRESH_INTERVAL_MILLIS) return
+        } else {
+            // السوق مقفل وسعر ما بعد الإقفال موجود أصلاً: لا شيء جديد لجلبه
+            val closeStart = currentMarketCloseStart(nowInstant)
+            if (closeStart != null && lastSuccess != null && lastSuccess >= closeStart.toEpochMilliseconds()) return
+            if (lastAttempt != null && now - lastAttempt < MIN_AUTO_REFRESH_INTERVAL_MILLIS) return
         }
         offlineMarked = false
         AppStorage.writeText(lastFetchStorageFile, now.toString())
@@ -144,6 +186,7 @@ internal object GoldMarket {
             prices = updated
             lastError = null
             AppStorage.writeText(lastPricesStorageFile, Json.encodeToString(updated))
+            AppStorage.writeText(lastSuccessStorageFile, now.toString())
         } catch (e: Exception) {
             // نرسل تفاصيل الخطأ الفعلية مرة واحدة فقط عند أول فشل بعد نجاح
             // (وليس عند كل محاولة فاشلة متكررة)، مع مقطع من نص الاستجابة
