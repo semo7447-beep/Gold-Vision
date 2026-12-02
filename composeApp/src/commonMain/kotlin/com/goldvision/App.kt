@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1300,117 +1301,94 @@ internal fun karatLabel(karat: String): String {
     return t("عيار $number", "${number}K")
 }
 
-// أيقونة تصدير PDF موحّدة تُستخدم في كل مكان بالتطبيق (الحاسبة، محل
-// أعطاك سعر، المحفظة، الزكاة): مستند أبيض بزاوية مطوية + شارة "PDF"
-// بيضاء بحدّ أسود ونص أسود + سطرا محتوى + سهم تحميل، مرسومة يدوياً
-// عبر Canvas بدل أيقونة عامة، لتكون مميزة وواضحة كرمز تصدير مستند
+// أيقونة تصدير PDF موحّدة تُستخدم في كل مكان بالتطبيق (الحاسبة، المحفظة،
+// الزكاة): مستند بحدّ خارجي وزاوية مطوية + كلمة "PDF" + سطرا محتوى + سهم
+// تحميل يخترق الحد السفلي — بنفس التصميم الذي اختارته المستخدمة. لونها
+// لون النص الأساسي بالمظهر الحالي (داكن بالفاتح، فاتح بالداكن)
 @Composable
 private fun PdfExportIcon(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    // fontScale ثابت على 1 هنا صراحة، بغض النظر عن أي تكبير خط مفروض
-    // بالشاشة المحيطة (كشاشة الحاسبة اللي تكبّر الخط 1.15x) — هذه
-    // الأيقونة رسم يدوي بحجم فعلي ثابت (24×26dp)، ونص "PDF" بداخلها
-    // مقيس بإحداثيات صندوقه الثابتة؛ بدون هذا التثبيت، نص "PDF" يكبر
-    // مع فونت سكيل الشاشة المحيطة ويفيض خارج صندوقه الصغير فيظهر
-    // متراكباً/مشوَّهاً (لوحظ فعلياً بشاشة الحاسبة تحديداً، بعكس بقية
-    // الشاشات التي لا تفرض تكبير خط)
+    // fontScale ثابت على 1: نص "PDF" مقيس بإحداثيات الأيقونة الثابتة، ولو
+    // كبر مع تكبير خط الشاشة المحيطة (الحاسبة 1.15x) يفيض خارج المستند
     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f)) {
     val textMeasurer = rememberTextMeasurer()
+    val iconColor = White
     Canvas(
         modifier = modifier
-            .width(24.dp)
-            .height(26.dp)
+            .width(28.dp)
+            .height(36.dp)
             .alpha(if (enabled) 1f else 0.35f)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
-        // نظام إحداثيات مرجعي مطابق للتصميم الأصلي (عرض من -10 إلى
-        // 100، ارتفاع 0 إلى 120) يُحوَّل لأبعاد الرسم الفعلية
-        val sx = size.width / 110f
-        val sy = size.height / 120f
-        fun px(x: Float) = (x + 10f) * sx
-        fun py(y: Float) = y * sy
+        // إحداثيات مرجعية مأخوذة من صورة التصميم (x من 190 إلى 725،
+        // y من 245 إلى 925) تُحوَّل لأبعاد الرسم الفعلية
+        val s = minOf(size.width / 535f, size.height / 680f)
+        val ox = (size.width - 535f * s) / 2f
+        val oy = (size.height - 680f * s) / 2f
+        fun px(x: Float) = ox + (x - 190f) * s
+        fun py(y: Float) = oy + (y - 245f) * s
+        val outline = Stroke(width = 16f * s, join = StrokeJoin.Round)
 
+        // حد المستند، مع فتحة بالأسفل يمر منها رأس السهم
         val docPath = Path().apply {
-            moveTo(px(15f), py(4f))
-            lineTo(px(68f), py(4f))
-            lineTo(px(96f), py(32f))
-            lineTo(px(96f), py(106f))
-            quadraticTo(px(96f), py(116f), px(86f), py(116f))
-            lineTo(px(14f), py(116f))
-            quadraticTo(px(4f), py(116f), px(4f), py(106f))
-            lineTo(px(4f), py(14f))
-            quadraticTo(px(4f), py(4f), px(15f), py(4f))
-            close()
+            moveTo(px(422f), py(907f))
+            lineTo(px(248f), py(907f))
+            quadraticTo(px(208f), py(907f), px(208f), py(867f))
+            lineTo(px(208f), py(300f))
+            quadraticTo(px(208f), py(260f), px(248f), py(260f))
+            lineTo(px(565f), py(260f))
+            lineTo(px(707f), py(400f))
+            lineTo(px(707f), py(867f))
+            quadraticTo(px(707f), py(907f), px(667f), py(907f))
+            lineTo(px(490f), py(907f))
         }
-        // هذه الأيقونة تمثّل مستند ورق أبيض بحبر أسود كمجاز بصري ثابت —
-        // ألوان حرفية غير مرتبطة بالوضع الفاتح/الداكن للتطبيق عمداً.
-        // حدّ أسود رفيع حول المستند ضروري هنا تحديداً: بدونه، تعبئة
-        // الورقة البيضاء تختفي بصرياً فوق خلفية الوضع الفاتح البيضاء
-        // (نفس اللون تماماً)، فيظهر شكل الأيقونة مقطوعاً/غير واضح
-        drawPath(docPath, color = Color.White)
-        drawPath(docPath, color = Color.Black, style = Stroke(width = 1.5f * sx))
+        drawPath(docPath, color = iconColor, style = outline)
 
+        // الزاوية المطوية
         val flapPath = Path().apply {
-            moveTo(px(68f), py(4f))
-            lineTo(px(96f), py(32f))
-            lineTo(px(74f), py(32f))
-            quadraticTo(px(68f), py(32f), px(68f), py(26f))
-            close()
+            moveTo(px(565f), py(265f))
+            lineTo(px(565f), py(370f))
+            quadraticTo(px(565f), py(400f), px(595f), py(400f))
+            lineTo(px(705f), py(400f))
         }
-        drawPath(flapPath, color = Color(0xFFD8D8D8))
-
-        drawRoundRect(
-            color = Color.Black,
-            topLeft = Offset(px(24f), py(62f)),
-            size = androidx.compose.ui.geometry.Size(58f * sx, 7f * sy),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.5f * sx, 3.5f * sy)
-        )
-        drawRoundRect(
-            color = Color.Black,
-            topLeft = Offset(px(24f), py(75f)),
-            size = androidx.compose.ui.geometry.Size(58f * sx, 7f * sy),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.5f * sx, 3.5f * sy)
-        )
-
-        drawRect(
-            color = Color.Black,
-            topLeft = Offset(px(43f), py(88f)),
-            size = androidx.compose.ui.geometry.Size(14f * sx, 16f * sy)
-        )
-        val arrowPath = Path().apply {
-            moveTo(px(32f), py(102f))
-            lineTo(px(68f), py(102f))
-            lineTo(px(50f), py(118f))
-            close()
-        }
-        drawPath(arrowPath, color = Color.Black)
-
-        val tagTopLeft = Offset(px(-6f), py(24f))
-        val tagSize = androidx.compose.ui.geometry.Size(58f * sx, 26f * sy)
-        val tagCorner = androidx.compose.ui.geometry.CornerRadius(5f * sx, 5f * sy)
-        drawRoundRect(color = Color.White, topLeft = tagTopLeft, size = tagSize, cornerRadius = tagCorner)
-        drawRoundRect(
-            color = Color.Black,
-            topLeft = tagTopLeft,
-            size = tagSize,
-            cornerRadius = tagCorner,
-            style = Stroke(width = 2.5f * sx)
-        )
+        drawPath(flapPath, color = iconColor, style = outline)
 
         val label = textMeasurer.measure(
             text = "PDF",
-            style = TextStyle(color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            style = TextStyle(color = iconColor, fontSize = (190f * s).toSp(), fontWeight = FontWeight.Black)
         )
         drawText(
             label,
-            topLeft = Offset(
-                tagTopLeft.x + (tagSize.width - label.size.width) / 2f,
-                tagTopLeft.y + (tagSize.height - label.size.height) / 2f
-            )
+            topLeft = Offset(px(456f) - label.size.width / 2f, py(520f) - label.size.height / 2f)
         )
+
+        // سطرا المحتوى
+        listOf(650f, 708f).forEach { y ->
+            drawLine(
+                color = iconColor,
+                start = Offset(px(314f), py(y)),
+                end = Offset(px(598f), py(y)),
+                strokeWidth = 28f * s,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // سهم التحميل
+        drawRect(
+            color = iconColor,
+            topLeft = Offset(px(422f), py(760f)),
+            size = androidx.compose.ui.geometry.Size(68f * s, 74f * s)
+        )
+        val arrowPath = Path().apply {
+            moveTo(px(370f), py(830f))
+            lineTo(px(542f), py(830f))
+            lineTo(px(456f), py(916f))
+            close()
+        }
+        drawPath(arrowPath, color = iconColor)
     }
     }
 }
