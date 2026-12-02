@@ -45,7 +45,7 @@ private fun buildWidgetPriceCardBitmap(context: Context): Bitmap {
     val prices = GoldMarket.prices
     val featured = prices.firstOrNull { it.karat == "24K" } ?: prices.firstOrNull()
     val others = prices.filterNot { it.karat == featured?.karat }
-    val dateText = widgetDateText()
+    val dateText = "${widgetDateText()}  ${currentTimeText()}"
 
     // الارتفاع يُحسب تراكمياً حسب المحتوى الفعلي بدل رقم ثابت مُقدَّر، حتى
     // يطابق تماماً بغض النظر عن عدد صفوف الأعيرة الأخرى المتاحة فعلياً
