@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.TypedValue
 import android.widget.RemoteViews
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -49,9 +51,19 @@ internal class GoldPriceWidgetProvider : AppWidgetProvider() {
         // عرض فوري بآخر سعر موجود بالذاكرة (حتى لو قديم) بدل شاشة فارغة،
         // ثم يُستبدل بالسعر الفعلي الجديد بعد اكتمال عامل التحديث أدناه
         appWidgetIds.forEach { appWidgetId ->
-            appWidgetManager.updateAppWidget(appWidgetId, buildWidgetRemoteViews(context))
+            appWidgetManager.updateAppWidget(appWidgetId, buildWidgetRemoteViews(context, appWidgetId))
         }
         WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<GoldPriceWidgetWorker>().build())
+    }
+
+    // المستخدم كبّر/صغّر الويدجت: يُعاد بناؤه فوراً بحجم خط يناسب حجمه الجديد
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle
+    ) {
+        appWidgetManager.updateAppWidget(appWidgetId, buildWidgetRemoteViews(context, appWidgetId))
     }
 
     // أول ويدجت يُضاف للشاشة الرئيسية: يبدأ تحديثاً دورياً كل 30 دقيقة
@@ -72,8 +84,12 @@ internal class GoldPriceWidgetProvider : AppWidgetProvider() {
 
 // يبني محتوى الويدجت من آخر أسعار متوفرة في الذاكرة (GoldMarket.prices) —
 // مشتركة بين onUpdate (عرض فوري) وGoldPriceWidgetWorker (بعد تحديث حقيقي)
-internal fun buildWidgetRemoteViews(context: Context): RemoteViews {
+internal fun buildWidgetRemoteViews(
+    context: Context,
+    appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
+): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.gold_price_widget)
+    applyWidgetScale(context, views, appWidgetId)
 
     // التاريخ ثم وقت آخر تحديث للويدجت (يُعاد بناؤه مع كل تحديث للأسعار)
     views.setTextViewText(R.id.widget_date, "${widgetDateText()}  ${currentTimeText()}")
@@ -205,6 +221,66 @@ internal fun buildWidgetRemoteViews(context: Context): RemoteViews {
     return views
 }
 
+// أحجام الخط الأصلية (sp) لكل نص بالويدجت، كما في gold_price_widget.xml —
+// تُضرب بمعامل التكبير حين يكبّر المستخدم الويدجت على الشاشة الرئيسية
+private val widgetBaseTextSizesSp = mapOf(
+    R.id.widget_date to 11f,
+    R.id.widget_title to 14f,
+    R.id.widget_refresh to 18f,
+    R.id.widget_updated_at to 11f,
+    R.id.widget_big_karat_label to 13f,
+    R.id.widget_big_unit to 10f,
+    R.id.widget_big_price to 22f,
+    R.id.widget_big_change to 10f,
+    R.id.widget_small_label_18 to 11f,
+    R.id.widget_small_price_18 to 13f,
+    R.id.widget_small_label_21 to 11f,
+    R.id.widget_small_price_21 to 13f,
+    R.id.widget_small_label_22 to 11f,
+    R.id.widget_small_price_22 to 13f,
+    R.id.widget_oc21_title to 12f,
+    R.id.widget_oc21_open_label to 11f,
+    R.id.widget_oc21_open to 11f,
+    R.id.widget_oc21_close_label to 11f,
+    R.id.widget_oc21_close to 11f,
+    R.id.widget_oc21_change to 10f,
+    R.id.widget_oc24_title to 12f,
+    R.id.widget_oc24_open_label to 11f,
+    R.id.widget_oc24_open to 11f,
+    R.id.widget_oc24_close_label to 11f,
+    R.id.widget_oc24_close to 11f,
+    R.id.widget_oc24_change to 10f
+)
+
+// أصغر حجم مسموح للويدجت (minWidth/minHeight في gold_price_widget_info.xml):
+// عنده يبقى الخط بحجمه الأصلي، وكلما كبر الويدجت كبر الخط بنفس النسبة
+private const val WIDGET_BASE_WIDTH_DP = 250f
+private const val WIDGET_BASE_HEIGHT_DP = 270f
+
+private fun applyWidgetScale(context: Context, views: RemoteViews, appWidgetId: Int) {
+    if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+    val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
+    // بالوضع العمودي للجوال: العرض الفعلي = أقل عرض، والارتفاع = أكبر ارتفاع
+    val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+    val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+    if (widthDp <= 0 || heightDp <= 0) return
+    // الأصغر من النسبتين، حتى لا يفيض المحتوى من العرض أو الارتفاع
+    val scale = minOf(widthDp / WIDGET_BASE_WIDTH_DP, heightDp / WIDGET_BASE_HEIGHT_DP)
+        .coerceIn(1f, 1.6f)
+    widgetBaseTextSizesSp.forEach { (id, sizeSp) ->
+        views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, sizeSp * scale)
+    }
+    // أحجام الأيقونات (شعار، زر التحديث، زر المشاركة) — ممكن فقط من أندرويد 12
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        views.setViewLayoutWidth(R.id.widget_logo, 20f * scale, TypedValue.COMPLEX_UNIT_DIP)
+        views.setViewLayoutHeight(R.id.widget_logo, 20f * scale, TypedValue.COMPLEX_UNIT_DIP)
+        views.setViewLayoutWidth(R.id.widget_refresh, 30f * scale, TypedValue.COMPLEX_UNIT_DIP)
+        views.setViewLayoutHeight(R.id.widget_refresh, 30f * scale, TypedValue.COMPLEX_UNIT_DIP)
+        views.setViewLayoutWidth(R.id.widget_whatsapp_share, 36f * scale, TypedValue.COMPLEX_UNIT_DIP)
+        views.setViewLayoutHeight(R.id.widget_whatsapp_share, 36f * scale, TypedValue.COMPLEX_UNIT_DIP)
+    }
+}
+
 // يلوّن خلفية ونص شارة نسبة التغيّر أخضر/أحمر حسب الإشارة — drawable
 // منفصل لكل لون بدل تلوين وقت التشغيل (أبسط وأضمن عبر RemoteViews)
 private fun setChangePill(context: Context, views: RemoteViews, bgId: Int, textId: Int, text: String, positive: Boolean) {
@@ -267,7 +343,7 @@ internal fun refreshAllWidgetsNow(context: Context) {
     val appWidgetManager = AppWidgetManager.getInstance(context)
 
     val priceIds = appWidgetManager.getAppWidgetIds(ComponentName(context, GoldPriceWidgetProvider::class.java))
-    priceIds.forEach { id -> appWidgetManager.updateAppWidget(id, buildWidgetRemoteViews(context)) }
+    priceIds.forEach { id -> appWidgetManager.updateAppWidget(id, buildWidgetRemoteViews(context, id)) }
 
     val portfolioIds = appWidgetManager.getAppWidgetIds(ComponentName(context, GoldPortfolioWidgetProvider::class.java))
     portfolioIds.forEach { id -> appWidgetManager.updateAppWidget(id, buildPortfolioWidgetRemoteViews(context)) }

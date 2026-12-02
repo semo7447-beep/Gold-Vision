@@ -23,9 +23,8 @@ internal class GoldPriceWidgetWorker(
             val appWidgetManager = AppWidgetManager.getInstance(applicationContext)
             val componentName = ComponentName(applicationContext, GoldPriceWidgetProvider::class.java)
             val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
-            val remoteViews = buildWidgetRemoteViews(applicationContext)
             appWidgetIds.forEach { appWidgetId ->
-                appWidgetManager.updateAppWidget(appWidgetId, remoteViews)
+                appWidgetManager.updateAppWidget(appWidgetId, buildWidgetRemoteViews(applicationContext, appWidgetId))
             }
             Result.success()
         } catch (e: Exception) {
