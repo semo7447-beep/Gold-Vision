@@ -55,7 +55,7 @@
             android:id="@+id/widget_whatsapp_share"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:src="@drawable/ic_whatsapp"
+            android:src="@drawable/ic_share_gold"
             android:contentDescription="@string/widget_share_whatsapp" />
     </LinearLayout>
 
