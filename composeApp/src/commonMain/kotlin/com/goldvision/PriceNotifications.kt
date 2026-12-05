@@ -80,7 +80,11 @@ internal fun buildFedMeetingNotificationText(): Pair<String, String>? {
         val row = upcomingEconomicEvents(tab).firstOrNull()
         if (row != null && (row.daysLeft == 0 || row.daysLeft == 1 || row.daysLeft == 7)) {
             val title = "موعد ${tab.label} ${reminderWhenText(row.daysLeft)}"
-            val body = "الإصدار الرسمي: ${row.date} الساعة ${row.time} بتوقيت مكة المكرمة"
+            val body = if (row.isEstimated) {
+                "موعد تقديري: ${row.date} الساعة ${row.time} بتوقيت مكة المكرمة"
+            } else {
+                "الإصدار الرسمي: ${row.date} الساعة ${row.time} بتوقيت مكة المكرمة"
+            }
             return title to body
         }
     }

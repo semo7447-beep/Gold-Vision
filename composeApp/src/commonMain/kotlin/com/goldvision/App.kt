@@ -7763,10 +7763,9 @@ private fun NewsRow(dot: Color, text: String, time: String, link: String, onClic
 }
 
 // ==================== جدول أهم المواعيد الاقتصادية ====================
-// FOMC (اجتماعات الفيدرالي) هو التبويب الوحيد ببيانات حقيقية حالياً —
-// بقية التبويبات (NFP/CPI/Core PCE/GDP) بانتظار مواعيد رسمية دقيقة من
-// المستخدم قبل تعبئتها (بلا مصدر بيانات حي من هذه البيئة، ولا يصح
-// اختلاق مواعيد اقتصادية حقيقية)
+// كل تبويب يعرض المواعيد الرسمية المؤكدة أولاً (القوائم أدناه)، وحين
+// تنفد يُكمَل تلقائياً بمواعيد تقديرية (رمادية مع "تقديري") محسوبة من
+// القاعدة الثابتة لكل تقرير — فلا يبقى أي تبويب فاضياً بمرور الوقت
 internal enum class EconomicEventTab(val label: String) {
     FOMC("FOMC"), NFP("NFP"), CPI("CPI"), CORE_PCE("Core PCE"), GDP("GDP")
 }
@@ -7832,18 +7831,91 @@ internal fun upcomingEconomicEvents(tab: EconomicEventTab): List<FedMeetingRow> 
     val meccaZone = TimeZone.of("Asia/Riyadh")
     val today = todayLocalDate()
     val now = Clock.System.now()
-    return rawEventsFor(tab).mapNotNull { raw ->
-        val instant = LocalDateTime(raw.year, raw.month, raw.day, raw.hourEt, raw.minuteEt).toInstant(etZone)
-        if (instant <= now) return@mapNotNull null
+
+    fun rowFor(date: LocalDate, hourEt: Int, minuteEt: Int, isEstimated: Boolean): FedMeetingRow? {
+        val instant = LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, hourEt, minuteEt).toInstant(etZone)
+        if (instant <= now) return null
         val meccaTime = instant.toLocalDateTime(meccaZone)
-        FedMeetingRow(
+        return FedMeetingRow(
             day = dayNameFor(meccaTime.dayOfWeek),
             date = "${meccaTime.year}/${meccaTime.monthNumber}/${meccaTime.dayOfMonth}",
             time = formatMeccaTime(meccaTime.hour, meccaTime.minute),
             daysLeft = today.daysUntil(meccaTime.date),
-            isEstimated = false
+            isEstimated = isEstimated
         )
     }
+
+    val raw = rawEventsFor(tab)
+    val officialRows = raw.mapNotNull { rowFor(LocalDate(it.year, it.month, it.day), it.hourEt, it.minuteEt, false) }
+    if (tab == EconomicEventTab.FOMC || officialRows.size >= minFedMeetingRowsShown) return officialRows
+
+    // تكملة تلقائية بمواعيد تقديرية لكل شهر ما فيه موعد رسمي مسجّل
+    val officialMonths = raw.map { it.year to it.month }.toSet()
+    val estimatedRows = mutableListOf<FedMeetingRow>()
+    var year = today.year
+    var month = today.monthNumber
+    var monthsChecked = 0
+    while (officialRows.size + estimatedRows.size < minFedMeetingRowsShown && monthsChecked < 24) {
+        monthsChecked += 1
+        if ((year to month) !in officialMonths) {
+            estimatedEconomicEventDate(tab, year, month)?.let { date ->
+                rowFor(date, 8, 30, true)?.let { estimatedRows += it }
+            }
+        }
+        if (month == 12) { month = 1; year += 1 } else month += 1
+    }
+    return officialRows + estimatedRows
+}
+
+private fun firstWeekdayOnOrAfter(date: LocalDate, weekday: DayOfWeek): LocalDate =
+    date.plus((weekday.ordinal - date.dayOfWeek.ordinal + 7) % 7, DateTimeUnit.DAY)
+
+private fun lastWeekdayOfMonth(year: Int, month: Int, weekday: DayOfWeek): LocalDate {
+    val nextMonthFirst = if (month == 12) LocalDate(year + 1, 1, 1) else LocalDate(year, month + 1, 1)
+    val lastDay = nextMonthFirst.minus(1, DateTimeUnit.DAY)
+    return lastDay.minus((lastDay.dayOfWeek.ordinal - weekday.ordinal + 7) % 7, DateTimeUnit.DAY)
+}
+
+// آخر يوم عمل (الاثنين–الجمعة) في ديسمبر قبل عطلة الكريسماس، لأن تقارير
+// نهاية ديسمبر تُقدَّم عادة إلى ما قبل 24 ديسمبر
+private fun lastBusinessDayBeforeChristmas(year: Int): LocalDate {
+    var date = LocalDate(year, 12, 23)
+    while (date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY) {
+        date = date.minus(1, DateTimeUnit.DAY)
+    }
+    return date
+}
+
+// موعد تقديري لإصدار التقرير بشهر معيّن، حسب القاعدة المعتادة لكل تقرير
+// (8:30 صباحاً بتوقيت نيويورك دائماً):
+// - NFP: ثالث جمعة بعد نهاية أسبوع المرجع (الأسبوع اللي فيه يوم 12 من
+//   الشهر السابق) — يطابق كل مواعيد 2026 الرسمية، مع تأجيل أسبوع إذا وقع
+//   أول أيام يناير، وتقديمه للخميس إذا وقع بعطلة 4 يوليو
+// - CPI: يوم الأربعاء الواقع بين 10 و16 من الشهر (وقبله بيوم إن صادف
+//   عطلة 11 نوفمبر)
+// - Core PCE: آخر جمعة بالشهر · GDP: آخر خميس بالشهر — وفي ديسمبر كلاهما
+//   قبل الكريسماس
+private fun estimatedEconomicEventDate(tab: EconomicEventTab, year: Int, month: Int): LocalDate? = when (tab) {
+    EconomicEventTab.FOMC -> null
+    EconomicEventTab.NFP -> {
+        val refYear = if (month == 1) year - 1 else year
+        val refMonth = if (month == 1) 12 else month - 1
+        val referenceWeekEnd = firstWeekdayOnOrAfter(LocalDate(refYear, refMonth, 12), DayOfWeek.SATURDAY)
+        var release = referenceWeekEnd.plus(20, DateTimeUnit.DAY)
+        if (release.monthNumber == 1 && release.dayOfMonth <= 3) release = release.plus(7, DateTimeUnit.DAY)
+        if (release.monthNumber == 7 && (release.dayOfMonth == 3 || release.dayOfMonth == 4)) {
+            release = release.minus(1, DateTimeUnit.DAY)
+        }
+        release
+    }
+    EconomicEventTab.CPI -> {
+        val wednesday = firstWeekdayOnOrAfter(LocalDate(year, month, 10), DayOfWeek.WEDNESDAY)
+        if (month == 11 && wednesday.dayOfMonth == 11) wednesday.minus(1, DateTimeUnit.DAY) else wednesday
+    }
+    EconomicEventTab.CORE_PCE ->
+        if (month == 12) lastBusinessDayBeforeChristmas(year) else lastWeekdayOfMonth(year, month, DayOfWeek.FRIDAY)
+    EconomicEventTab.GDP ->
+        if (month == 12) lastBusinessDayBeforeChristmas(year) else lastWeekdayOfMonth(year, month, DayOfWeek.THURSDAY)
 }
 
 // شرح مختصر لكل رمز — معظم المستخدمين لا يعرفون معنى اختصارات مثل
