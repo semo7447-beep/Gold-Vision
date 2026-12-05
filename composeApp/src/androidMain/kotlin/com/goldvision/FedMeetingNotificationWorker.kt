@@ -28,6 +28,8 @@ internal class FedMeetingNotificationWorker(
 
     override suspend fun doWork(): Result {
         return try {
+            // يجلب المواعيد الرسمية الأحدث قبل التذكير (مرة كل 12 ساعة على الأكثر)
+            EconomicCalendarLive.refresh()
             val (title, body) = buildFedMeetingNotificationText() ?: return Result.success()
             postNotification(title, body)
             Result.success()

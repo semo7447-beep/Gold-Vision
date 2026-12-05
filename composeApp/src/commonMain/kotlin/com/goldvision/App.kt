@@ -156,6 +156,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.days
 
 // تُقرأ من LocalAppColors (AppTheme.kt) بدل قيم ثابتة، حتى يتغيّر
 // المظهر فوراً بتبديل الوضع الداكن/الفاتح بلا حاجة لتعديل كل موضع
@@ -410,23 +411,23 @@ private fun fedMeetingEndInstant(date: LocalDate): Instant {
 private fun upcomingFedMeetings(): List<FedMeetingRow> {
     val today = todayLocalDate()
     val now = Clock.System.now()
-    val realRows = fedMeetingsRaw
-        .map { it to LocalDate(it.year, it.month, it.day) }
-        .filter { (_, date) -> date > today || (date == today && now < fedMeetingEndInstant(date)) }
-        .sortedBy { (_, date) -> date }
-        .map { (raw, date) ->
+    val officialDates = officialFedMeetingDates()
+    val realRows = officialDates
+        .filter { date -> date > today || (date == today && now < fedMeetingEndInstant(date)) }
+        .map { date ->
             FedMeetingRow(
                 day = dayNameFor(date.dayOfWeek),
-                date = "${raw.year}/${raw.month}/${raw.day}",
-                time = raw.time,
+                date = "${date.year}/${date.monthNumber}/${date.dayOfMonth}",
+                time = "09:00 م",
                 daysLeft = today.daysUntil(date)
             )
         }
     if (realRows.size >= minFedMeetingRowsShown) return realRows
 
-    // القائمة اليدوية المؤكدة أوشكت على النفاد — نستكمل بمواعيد تقديرية
-    // (isEstimated = true) حتى يبقى الجدول متسلسلاً بلا انقطاع فجائي
-    val lastKnownDate = fedMeetingsRaw.maxOf { LocalDate(it.year, it.month, it.day) }
+    // المواعيد الرسمية المعروفة أوشكت على النفاد — نستكمل بمواعيد تقديرية
+    // (isEstimated = true) حتى يبقى الجدول متسلسلاً بلا انقطاع فجائي، وحين
+    // يُعلَن التقويم الرسمي الجديد يجلبه التطبيق فتحل المواعيد الرسمية محلها
+    val lastKnownDate = officialDates.maxOrNull() ?: return realRows
     val estimatedRows = generateEstimatedFedMeetingDates(lastKnownDate, minFedMeetingRowsShown - realRows.size)
         .map { date ->
             FedMeetingRow(
@@ -818,6 +819,11 @@ private fun GoldVisionApp() {
     // يجلب أخبار الذهب الحقيقية (GoldNews.kt) عند فتح التطبيق، ثم كل
     // 3 دقائق — بناءً على طلب صريح لتحديث أسرع من كل 30 دقيقة سابقاً.
     // مفتاحه اللغة: تبديلها يعيد التشغيل فوراً فتُجلب أخبار باللغة الجديدة
+    // المواعيد الاقتصادية الرسمية (أهم المواعيد): مرة كل 12 ساعة على الأكثر
+    LaunchedEffect(Unit) {
+        EconomicCalendarLive.refresh()
+    }
+
     LaunchedEffect(AppLanguage.current) {
         GoldNews.showCachedForCurrentLanguage()
         while (true) {
@@ -842,6 +848,7 @@ private fun GoldVisionApp() {
             if (networkMonitorStarted) {
                 GoldNews.refresh()
                 GoldHistory.refresh(todayLocalDate())
+                EconomicCalendarLive.refresh()
             }
         } else {
             GoldMarket.markOffline()
@@ -3338,16 +3345,28 @@ private fun periodRangeText(period: String): String {
 internal fun nextFedMeetingDate(): LocalDate? {
     val today = todayLocalDate()
     val now = Clock.System.now()
-    val realDates = fedMeetingsRaw
-        .map { LocalDate(it.year, it.month, it.day) }
+    val officialDates = officialFedMeetingDates()
+    val realDates = officialDates
         .filter { date -> date > today || (date == today && now < fedMeetingEndInstant(date)) }
     realDates.minOrNull()?.let { return it }
 
-    // نفس منطق upcomingFedMeetings: بعد نفاد القائمة اليدوية المؤكدة،
+    // نفس منطق upcomingFedMeetings: بعد نفاد المواعيد الرسمية المعروفة،
     // نرجّع أقرب موعد تقديري بدل null (يبقى العدّ التنازلي بالتحليل
     // الفني وإشعار التذكير يعملان بدل التوقف فجأة)
-    val lastKnownDate = fedMeetingsRaw.maxOf { LocalDate(it.year, it.month, it.day) }
+    val lastKnownDate = officialDates.maxOrNull() ?: return null
     return generateEstimatedFedMeetingDates(lastKnownDate, 1).firstOrNull()
+}
+
+// كل مواعيد الفيدرالي الرسمية المعروفة: ما جلبه التطبيق حياً من تقويم
+// الفيدرالي (EconomicCalendarLive) + القائمة المكتوبة يدوياً، والحي يتقدّم
+// على اليدوي لو تعدّل موعد رسمياً
+private fun officialFedMeetingDates(): List<LocalDate> {
+    val meccaZone = TimeZone.of("Asia/Riyadh")
+    val liveDates = liveOfficialInstants(EconomicEventTab.FOMC).map { it.toLocalDateTime(meccaZone).date }
+    val manualDates = fedMeetingsRaw
+        .map { LocalDate(it.year, it.month, it.day) }
+        .filter { manual -> liveDates.none { kotlin.math.abs(it.daysUntil(manual)) < 10 } }
+    return (liveDates + manualDates).distinct().sorted()
 }
 
 // تسميات محور الوقت أسفل الرسم، حسب الفترة المختارة (زي فيديو المرجع)
@@ -7832,8 +7851,7 @@ internal fun upcomingEconomicEvents(tab: EconomicEventTab): List<FedMeetingRow> 
     val today = todayLocalDate()
     val now = Clock.System.now()
 
-    fun rowFor(date: LocalDate, hourEt: Int, minuteEt: Int, isEstimated: Boolean): FedMeetingRow? {
-        val instant = LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, hourEt, minuteEt).toInstant(etZone)
+    fun rowFor(instant: Instant, isEstimated: Boolean): FedMeetingRow? {
         if (instant <= now) return null
         val meccaTime = instant.toLocalDateTime(meccaZone)
         return FedMeetingRow(
@@ -7845,26 +7863,35 @@ internal fun upcomingEconomicEvents(tab: EconomicEventTab): List<FedMeetingRow> 
         )
     }
 
-    val raw = rawEventsFor(tab)
-    val officialRows = raw.mapNotNull { rowFor(LocalDate(it.year, it.month, it.day), it.hourEt, it.minuteEt, false) }
+    fun isNear(a: Instant, b: Instant) = (a - b).absoluteValue < 10.days
+
+    // الرسمي = ما جلبه التطبيق حياً من المصادر الرسمية (يتقدّم لو تعدّل
+    // موعد) + القائمة المكتوبة يدوياً
+    val liveInstants = liveOfficialInstants(tab)
+    val manualInstants = rawEventsFor(tab)
+        .map { LocalDateTime(it.year, it.month, it.day, it.hourEt, it.minuteEt).toInstant(etZone) }
+        .filter { manual -> liveInstants.none { isNear(it, manual) } }
+    val officialInstants = (liveInstants + manualInstants).sorted()
+    val officialRows = officialInstants.mapNotNull { rowFor(it, false) }
     if (tab == EconomicEventTab.FOMC || officialRows.size >= minFedMeetingRowsShown) return officialRows
 
-    // تكملة تلقائية بمواعيد تقديرية لكل شهر ما فيه موعد رسمي مسجّل
-    val officialMonths = raw.map { it.year to it.month }.toSet()
+    // تكملة تلقائية بمواعيد تقديرية للأشهر اللي ما فيها موعد رسمي معروف
+    // بعد — وأول ما يُعلَن الرسمي ويجلبه التطبيق، يختفي التقديري ويحل محله
     val estimatedRows = mutableListOf<FedMeetingRow>()
     var year = today.year
     var month = today.monthNumber
     var monthsChecked = 0
     while (officialRows.size + estimatedRows.size < minFedMeetingRowsShown && monthsChecked < 24) {
         monthsChecked += 1
-        if ((year to month) !in officialMonths) {
-            estimatedEconomicEventDate(tab, year, month)?.let { date ->
-                rowFor(date, 8, 30, true)?.let { estimatedRows += it }
+        estimatedEconomicEventDate(tab, year, month)?.let { date ->
+            val instant = LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, 8, 30).toInstant(etZone)
+            if (officialInstants.none { isNear(it, instant) }) {
+                rowFor(instant, true)?.let { estimatedRows += it }
             }
         }
         if (month == 12) { month = 1; year += 1 } else month += 1
     }
-    return officialRows + estimatedRows
+    return (officialRows + estimatedRows).sortedBy { it.daysLeft }
 }
 
 private fun firstWeekdayOnOrAfter(date: LocalDate, weekday: DayOfWeek): LocalDate =
