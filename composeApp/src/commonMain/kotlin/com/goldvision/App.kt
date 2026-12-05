@@ -321,22 +321,23 @@ private fun zakatStatusFor(purchaseDateText: String, exceedsNisab: Boolean): Zak
 }
 
 // ==================== مواعيد الفيدرالي ====================
-private data class FedMeetingRaw(val year: Int, val month: Int, val day: Int, val time: String)
+private data class FedMeetingRaw(val year: Int, val month: Int, val day: Int)
 
-// القرار يُعلن عادة الساعة 9:00 مساءً بتوقيت مكة المكرمة (2:00 ظهراً بتوقيت
-// واشنطن) — يجب تحديث هذه القائمة يدوياً كل عام عند إعلان التقويم الرسمي
-// الجديد على federalreserve.gov، لا يوجد مصدر بيانات مجاني حي لهذه المواعيد
+// القرار يُعلن الساعة 2:00 ظهراً بتوقيت واشنطن (9:00 مساءً بتوقيت مكة صيفاً،
+// و10:00 مساءً شتاءً — انظر fedDecisionMeccaTime). التطبيق يجلب التقويم
+// الرسمي الأحدث حياً من federalreserve.gov (EconomicCalendar.kt)، وهذه
+// القائمة احتياط حين يتعذّر ذلك
 private val fedMeetingsRaw = listOf(
-    FedMeetingRaw(2026, 1, 28, "09:00 م"),
-    FedMeetingRaw(2026, 3, 18, "09:00 م"),
-    FedMeetingRaw(2026, 4, 29, "09:00 م"),
-    FedMeetingRaw(2026, 6, 17, "09:00 م"),
-    FedMeetingRaw(2026, 7, 29, "09:00 م"),
-    FedMeetingRaw(2026, 9, 16, "09:00 م"),
-    FedMeetingRaw(2026, 10, 28, "09:00 م"),
-    FedMeetingRaw(2026, 12, 9, "09:00 م"),
-    FedMeetingRaw(2027, 1, 27, "09:00 م"),
-    FedMeetingRaw(2027, 3, 17, "09:00 م")
+    FedMeetingRaw(2026, 1, 28),
+    FedMeetingRaw(2026, 3, 18),
+    FedMeetingRaw(2026, 4, 29),
+    FedMeetingRaw(2026, 6, 17),
+    FedMeetingRaw(2026, 7, 29),
+    FedMeetingRaw(2026, 9, 16),
+    FedMeetingRaw(2026, 10, 28),
+    FedMeetingRaw(2026, 12, 9),
+    FedMeetingRaw(2027, 1, 27),
+    FedMeetingRaw(2027, 3, 17)
 )
 
 // مبني على kotlinx-datetime بدل java.util.Calendar/SimpleDateFormat
@@ -364,8 +365,8 @@ private val englishDayNames = mapOf(
 private fun dayNameFor(dayOfWeek: DayOfWeek): String =
     if (AppLanguage.current == AppLang.EN) englishDayNames[dayOfWeek] ?: "" else arabicDayNames[dayOfWeek] ?: ""
 
-// fedMeetingsRaw.time مخزَّن بصيغة "09:00 م" ثابتة؛ هذه الدالة فقط تستبدل
-// حرف الصباح/المساء العربي بالمكافئ الإنجليزي عند عرضه، دون تغيير التخزين
+// الوقت مخزَّن بصيغة "09:00 م"؛ هذه الدالة فقط تستبدل حرف الصباح/المساء
+// العربي بالمكافئ الإنجليزي عند عرضه، دون تغيير التخزين
 private fun timeDisplayLabel(time: String): String =
     if (AppLanguage.current == AppLang.EN) time.replace("ص", "AM").replace("م", "PM") else time
 
@@ -404,9 +405,20 @@ private fun generateEstimatedFedMeetingDates(afterDate: LocalDate, count: Int): 
 // اليوم من القائمة تلقائياً وتظهر بدلاً منه أقرب المواعيد المتبقية،
 // بدل بقاء "اليوم" ظاهراً طوال اليوم حتى بعد انتهاء الاجتماع فعلياً
 private fun fedMeetingEndInstant(date: LocalDate): Instant {
-    val meccaZone = TimeZone.of("Asia/Riyadh")
-    return LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, 21, 30, 0).toInstant(meccaZone)
+    val washingtonZone = TimeZone.of("America/New_York")
+    return LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, 15, 30, 0).toInstant(washingtonZone)
 }
+
+// وقت إعلان قرار الفيدرالي بتوقيت مكة ليوم معيّن: 2:00 ظهراً بتوقيت واشنطن
+// دائماً، فيصير 9:00 مساءً بمكة وقت التوقيت الصيفي الأمريكي (مارس–نوفمبر)
+// و10:00 مساءً بقية السنة — يُحسب من المنطقة الزمنية الحقيقية لا يدوياً
+internal fun fedDecisionMeccaTime(date: LocalDate): LocalDateTime =
+    LocalDateTime(date.year, date.monthNumber, date.dayOfMonth, 14, 0, 0)
+        .toInstant(TimeZone.of("America/New_York"))
+        .toLocalDateTime(TimeZone.of("Asia/Riyadh"))
+
+internal fun fedDecisionMeccaTimeText(date: LocalDate): String =
+    fedDecisionMeccaTime(date).let { formatMeccaTime(it.hour, it.minute) }
 
 private fun upcomingFedMeetings(): List<FedMeetingRow> {
     val today = todayLocalDate()
@@ -418,7 +430,7 @@ private fun upcomingFedMeetings(): List<FedMeetingRow> {
             FedMeetingRow(
                 day = dayNameFor(date.dayOfWeek),
                 date = "${date.year}/${date.monthNumber}/${date.dayOfMonth}",
-                time = "09:00 م",
+                time = fedDecisionMeccaTimeText(date),
                 daysLeft = today.daysUntil(date)
             )
         }
@@ -433,7 +445,7 @@ private fun upcomingFedMeetings(): List<FedMeetingRow> {
             FedMeetingRow(
                 day = dayNameFor(date.dayOfWeek),
                 date = "${date.year}/${date.monthNumber}/${date.dayOfMonth}",
-                time = "09:00 م",
+                time = fedDecisionMeccaTimeText(date),
                 daysLeft = today.daysUntil(date),
                 isEstimated = true
             )
@@ -7831,7 +7843,7 @@ private fun rawEventsFor(tab: EconomicEventTab): List<EconomicEventRaw> = when (
     EconomicEventTab.GDP -> gdpEventsRaw
 }
 
-private fun formatMeccaTime(hour24: Int, minute: Int): String {
+internal fun formatMeccaTime(hour24: Int, minute: Int): String {
     val period = if (hour24 < 12) "ص" else "م"
     val hour12 = when {
         hour24 == 0 -> 12
@@ -8252,10 +8264,10 @@ private fun FedMeetingsScreen(onBack: () -> Unit) {
                 )
                 Text(
                     t(
-                        "قرار الفائدة الأمريكية يُعلن عادة الساعة 9:00 مساءً بتوقيت مكة المكرمة " +
-                            "(2:00 ظهراً بتوقيت واشنطن)",
-                        "The US interest rate decision is usually announced at 9:00 PM Makkah time " +
-                            "(2:00 PM Washington time)"
+                        "قرار الفائدة الأمريكية يُعلن الساعة 2:00 ظهراً بتوقيت واشنطن: " +
+                            "9:00 مساءً بتوقيت مكة صيفاً، و10:00 مساءً شتاءً",
+                        "The US interest rate decision is announced at 2:00 PM Washington time: " +
+                            "9:00 PM Makkah time in summer, 10:00 PM in winter"
                     ),
                     color = Gray,
                     fontSize = 10.sp,

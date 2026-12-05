@@ -71,7 +71,7 @@ internal fun buildFedMeetingNotificationText(): Pair<String, String>? {
         val daysLeft = todayLocalDate().daysUntil(date)
         if (daysLeft == 0 || daysLeft == 1 || daysLeft == 7) {
             val title = "اجتماع الفيدرالي ${reminderWhenText(daysLeft)}"
-            val body = "قرار الفائدة الأمريكية يُعلن عادة الساعة 9:00 مساءً بتوقيت مكة المكرمة"
+            val body = "قرار الفائدة الأمريكية يُعلن الساعة ${fedDecisionMeccaTimeText(date)} بتوقيت مكة المكرمة"
             return title to body
         }
     }
